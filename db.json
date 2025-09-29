@@ -1,0 +1,12 @@
+{
+  "users": [
+    {
+      "username": "admin",
+      "passwordHash": "$2b$10$2lNnoXK8pxLelYwhFw3PW.wzmT0Xke9I.2mS/RNOqzH5Wa2SKdY.G"
+    },
+    {
+      "username": "abhi",
+      "passwordHash": "$2b$10$2lNnoXK8pxLelYwhFw3PW.wzmT0Xke9I.2mS/RNOqzH5Wa2SKdY.G"
+    }
+  ]
+}
