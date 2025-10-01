@@ -186,4 +186,208 @@ router.delete('/delete', authenticateToken, async (req, res) => {
   }
 });
 
+/// PUT /config/update-all - Update FIRMWARE_VERSION for all devices
+router.put('/update-all', authenticateToken, async (req, res) => {
+  const ftpClient = new FTPClient();
+
+  try {
+    const { FIRMWARE_VERSION } = req.body;
+
+    if (!FIRMWARE_VERSION) {
+      logger.warn('Bulk update attempt with missing FIRMWARE_VERSION');
+      return res.status(400).json({
+        success: false,
+        message: 'FIRMWARE_VERSION is required',
+        data: null
+      });
+    }
+
+    // Connect to FTP
+    await ftpClient.connect();
+
+    const configDir = `${process.env.FTP_BASE_DIR}/ConfigFiles`;
+
+    // List all JSON files
+    const files = await ftpClient.listFiles(configDir);
+    const jsonFiles = files.filter(file => file.endsWith('.json'));
+
+    if (jsonFiles.length === 0) {
+      await ftpClient.disconnect();
+      logger.info('No config files found for bulk update');
+      return res.json({
+        success: true,
+        message: 'No config files found to update',
+        data: []
+      });
+    }
+
+    // Update each JSON file
+    const updatedConfigs = [];
+    const errors = [];
+
+    for (const fileName of jsonFiles) {
+      try {
+        const filePath = `${configDir}/${fileName}`;
+
+        // Download existing config
+        const fileBuffer = await ftpClient.downloadFile(filePath);
+        const configData = JSON.parse(fileBuffer.toString());
+
+        // Update FIRMWARE_VERSION
+        configData.FIRMWARE_VERSION = FIRMWARE_VERSION;
+
+        // Upload updated config back to FTP
+        const updatedBuffer = Buffer.from(JSON.stringify(configData, null, 2));
+        await ftpClient.uploadFile(updatedBuffer, filePath);
+
+        updatedConfigs.push({
+          DEVICE_ID: configData.DEVICE_ID,
+          FILENAME: fileName,
+          FIRMWARE_VERSION: FIRMWARE_VERSION
+        });
+
+      } catch (error) {
+        logger.error(`Error updating config file ${fileName}`, error.message);
+        errors.push({
+          filename: fileName,
+          error: error.message
+        });
+      }
+    }
+
+    await ftpClient.disconnect();
+
+    logger.info('Bulk config update completed', {
+      updated: updatedConfigs.length,
+      errors: errors.length,
+      FIRMWARE_VERSION
+    });
+
+    res.json({
+      success: true,
+      message: `Bulk update completed. Updated ${updatedConfigs.length} files${errors.length > 0 ? ` with ${errors.length} errors` : ''}`,
+      data: {
+        FIRMWARE_VERSION: FIRMWARE_VERSION,
+        updated_count: updatedConfigs.length,
+        updated_configs: updatedConfigs,
+        errors: errors
+      }
+    });
+
+  } catch (error) {
+    await ftpClient.disconnect();
+    logger.error('Bulk config update error', error.message);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to update all configs',
+      data: error.message
+    });
+  }
+});
+
+// PUT /config/update-selected - Update FIRMWARE_VERSION for selected devices
+router.put('/update-selected', authenticateToken, async (req, res) => {
+  const ftpClient = new FTPClient();
+
+  try {
+    const { FIRMWARE_VERSION, FILENAME } = req.body;
+
+    if (!FIRMWARE_VERSION || !FILENAME) {
+      logger.warn('Selected update attempt with missing parameters', { FIRMWARE_VERSION, FILENAME });
+      return res.status(400).json({
+        success: false,
+        message: 'FIRMWARE_VERSION and FILENAME are required',
+        data: null
+      });
+    }
+
+    // Support both single filename string and array of filenames
+    const filenames = Array.isArray(FILENAME) ? FILENAME : [FILENAME];
+
+    if (filenames.length === 0) {
+      logger.warn('Selected update attempt with empty FILENAME');
+      return res.status(400).json({
+        success: false,
+        message: 'FILENAME must be a non-empty string or array',
+        data: null
+      });
+    }
+
+    await ftpClient.connect();
+
+    const configDir = `${process.env.FTP_BASE_DIR}/ConfigFiles`;
+    const updatedConfigs = [];
+    const errors = [];
+    const notFound = [];
+
+    for (const fname of filenames) {
+      // Extract file name only (remove any path)
+      const fileName = fname.split('/').pop();
+      const filePath = `${configDir}/${fileName}`;
+
+      try {
+        const fileExists = await ftpClient.fileExists(filePath);
+        if (!fileExists) {
+          notFound.push(fileName);
+          logger.warn('Config file not found for selected update', { fileName });
+          continue;
+        }
+
+        const fileBuffer = await ftpClient.downloadFile(filePath);
+        const configData = JSON.parse(fileBuffer.toString());
+
+        configData.FIRMWARE_VERSION = FIRMWARE_VERSION;
+
+        const updatedBuffer = Buffer.from(JSON.stringify(configData, null, 2));
+        await ftpClient.uploadFile(updatedBuffer, filePath);
+
+        updatedConfigs.push({
+          DEVICE_ID: configData.DEVICE_ID,
+          FILENAME: fileName,
+          FIRMWARE_VERSION: FIRMWARE_VERSION
+        });
+
+      } catch (error) {
+        logger.error(`Error updating selected config for file ${fileName}`, error.message);
+        errors.push({
+          FILENAME: fileName,
+          error: error.message
+        });
+      }
+    }
+
+    await ftpClient.disconnect();
+
+    logger.info('Selected config update completed', {
+      requested: filenames.length,
+      updated: updatedConfigs.length,
+      notFound: notFound.length,
+      errors: errors.length,
+      FIRMWARE_VERSION
+    });
+
+    res.json({
+      success: true,
+      message: `Selected update completed. Updated ${updatedConfigs.length} of ${filenames.length} requested files`,
+      data: {
+        FIRMWARE_VERSION: FIRMWARE_VERSION,
+        requested_count: filenames.length,
+        updated_count: updatedConfigs.length,
+        updated_configs: updatedConfigs,
+        not_found: notFound,
+        errors: errors
+      }
+    });
+
+  } catch (error) {
+    await ftpClient.disconnect();
+    logger.error('Selected config update error', error.message);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to update selected configs',
+      data: error.message
+    });
+  }
+});
+
 module.exports = router;
